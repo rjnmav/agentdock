@@ -23,7 +23,7 @@ jobs:
   install:
     needs: build
     strategy:
-      matrix: { os: [ubuntu-24.04, ubuntu-24.04-arm] }
+      matrix: { os: [ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm] }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:

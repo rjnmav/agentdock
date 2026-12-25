@@ -44,7 +44,7 @@ Each agent has an adapter that translates its output into one common format, so 
 
 You need:
 
-- Linux with systemd, on Intel/AMD or ARM (glibc 2.28 or newer, so most systems since 2019; not Alpine)
+- Ubuntu 22.04 or newer (recommended), or another Linux with systemd and glibc 2.28 or newer, on Intel/AMD or ARM. Ubuntu 20.04 should work too, except **Undo** in the Git panel, which needs Git 2.26. Ubuntu 18.04 and Alpine do not work.
 - At least one of `claude`, `codex` and `agy`, installed and signed in. Sign in once in a terminal; after that no terminal is needed.
 - [Tailscale](https://tailscale.com) on this computer and your phone, if you want to open it from your phone (recommended)
 - Git, for the Git panel, and a Telegram account, for alerts (both optional)
@@ -185,7 +185,7 @@ Where things are kept:
 
 ## Known limits
 
-- Linux only. macOS and Windows are not supported yet.
+- Linux only. macOS and Windows are not supported yet. Every release is tested on Ubuntu 22.04 and 24.04; other systems are not tested.
 - The installer checks that a download is complete and undamaged. The checksum comes from the same GitHub release, so it does not protect you if the release itself were tampered with.
 - Codex calls its app-server interface experimental, so an update may break it. Run a quick chat with each agent after updating it. Built and tested with `claude` 2.1.358, `codex` 0.180.0 and `agy` 1.6.3.
 - Antigravity does not ask before writing to temporary folders such as `/tmp`, even in Ask mode.
