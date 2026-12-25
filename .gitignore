@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+
+# Build output
+web/dist/
+*.tsbuildinfo
+
+# Secrets and local data. The app keeps these outside the project
+# (~/.config/agentdock and ~/.local/share/agentdock); this is a safety net.
+.env
+.env.*
+!.env.example
+/config.json
+*.db
+*.db-shm
+*.db-wal
+
+# Logs, test output and temporary files
+*.log
+coverage/
+tmp/
+
+# Personal tool settings
+.claude/settings.local.json
+.vscode/
+.idea/
+
+# Operating system files
+.DS_Store
+Thumbs.db
