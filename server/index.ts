@@ -1,15 +1,16 @@
 import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
+import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { PROVIDERS, PROVIDER_NAMES, type ClientEvent, type ProviderId, type ProviderInfo, type ServerEvent, type Usage } from '../shared/protocol.ts';
 import { agy } from './adapters/agy.ts';
 import { claude } from './adapters/claude.ts';
 import { codex } from './adapters/codex.ts';
 import { Alerts } from './alerts.ts';
-import { Auth, identityOk, originOk } from './auth.ts';
+import { Auth, identityOk, originOk, visitor } from './auth.ts';
 import { Chats, UserError } from './chats.ts';
-import { readConfig } from './config.ts';
+import { readConfig, WAYS, type Way } from './config.ts';
 import { Store } from './db.ts';
 import { browse, terminalAgents } from './folders.ts';
 import { Telegram } from './telegram.ts';
@@ -52,16 +53,17 @@ async function body(req: IncomingMessage): Promise<any> {
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
 const strOrNull = (v: unknown) => (v === null ? null : str(v));
 
-async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<unknown> {
+async function api(req: IncomingMessage, res: ServerResponse, url: URL, way: Way): Promise<unknown> {
   const config = readConfig(), route = `${req.method} ${url.pathname}`;
-  if (route === 'GET /api/me') return { loggedIn: auth.loggedIn(req), passwordSet: !!config.password };
+  if (route === 'GET /api/me') return { loggedIn: auth.loggedIn(req, way), passwordSet: !!config.password, needsCode: auth.needsCode(way) };
   if (route === 'POST /api/login') {
-    if (auth.locked()) throw new UserError('Too many wrong passwords. Try again in 15 minutes.', 429);
-    const cookie = auth.login(str((await body(req)).password) ?? '', config);
-    if (!cookie) throw new UserError('Wrong password', 401);
+    const who = visitor(req), b = await body(req);
+    if (auth.locked(way, who)) throw new UserError('Too many failed attempts. Try again in 15 minutes.', 429);
+    const cookie = auth.login(way, who, str(b.password) ?? '', str(b.code) ?? '', config);
+    if (!cookie) throw new UserError(auth.needsCode(way) ? 'Wrong password or code. Each code works only once.' : 'Wrong password', 401);
     res.setHeader('Set-Cookie', cookie); return { ok: true };
   }
-  if (!auth.loggedIn(req)) throw new UserError('Log in first', 401);
+  if (!auth.loggedIn(req, way)) throw new UserError('Log in first', 401);
   if (route === 'POST /api/logout') { auth.logout(req); return { ok: true }; }
   if (route === 'GET /api/providers') return Promise.all(infos.map(i => i()));
   if (route === 'GET /api/usage') return allUsage();
@@ -104,31 +106,38 @@ function serveFile(res: ServerResponse, pathname: string) {
   fs.createReadStream(file).pipe(res);
 }
 
-const server = http.createServer(async (req, res) => {
+const handle = (way: Way) => async (req: IncomingMessage, res: ServerResponse) => {
   // img-src blocks remote pictures, so text an agent writes cannot call out from your browser.
   res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer');
   const json = (status: number, v: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(v)); };
   try {
     const config = readConfig(), url = new URL(req.url ?? '/', 'http://local');
-    if (!originOk(req, config, req.method !== 'GET') || !identityOk(req, config)) return json(403, { error: 'Open this page through its Tailscale address, signed in as the owner.' });
+    if (way === 'domain') {
+      const base = config.access.domain?.url;
+      if (base && req.headers['x-forwarded-proto'] === 'http') { res.writeHead(308, { Location: base + '/' }).end(); return; }
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+    }
+    if (!originOk(req, way, config, req.method !== 'GET') || !identityOk(req, way, config)) {
+      return json(403, { error: way === 'tailscale' ? 'Open this page through its Tailscale address, signed in as the owner.' : 'This address is not set up for AgentDock. Check the address and that your proxy passes the Host header on.' });
+    }
     if (!url.pathname.startsWith('/api/')) return req.method === 'GET' ? serveFile(res, url.pathname) : json(405, { error: 'Not allowed' });
-    json(200, await api(req, res, url));
+    json(200, await api(req, res, url, way));
   } catch (e) {
     if (e instanceof URIError) return json(400, { error: 'Invalid address' });
     if (!(e instanceof UserError)) console.error(e);
     if (!res.headersSent) json(e instanceof UserError ? e.status : 500, { error: errorText(e) }); else res.end();
   }
-});
+};
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: 100_000 });
-server.on('upgrade', (req, socket, head) => {
+const upgrade = (way: Way) => (req: IncomingMessage, socket: Duplex, head: Buffer) => {
   const config = readConfig();
-  if (req.url !== '/ws' || !originOk(req, config, true) || !identityOk(req, config) || !auth.loggedIn(req)) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
+  if (req.url !== '/ws' || !originOk(req, way, config, true) || !identityOk(req, way, config) || !auth.loggedIn(req, way)) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
   wss.handleUpgrade(req, socket, head, ws => {
     const subs = new Set<string>(); let alive = true;
     sockets.set(ws, subs);
-    const beat = setInterval(() => { if (!alive || !auth.loggedIn(req)) return ws.terminate(); alive = false; ws.ping(); }, 20_000);
+    const beat = setInterval(() => { if (!alive || !auth.loggedIn(req, way) || !readConfig().access[way]) return ws.terminate(); alive = false; ws.ping(); }, 20_000);
     ws.on('pong', () => { alive = true; });
     ws.on('error', () => {});
     ws.on('close', () => { clearInterval(beat); sockets.delete(ws); alerts.gone(ws); });
@@ -144,12 +153,19 @@ server.on('upgrade', (req, socket, head) => {
       }
     });
   });
-});
+};
 
-const port = Number(process.env.AGENTDOCK_PORT ?? readConfig().port);
-server.listen(port, '127.0.0.1', () => console.log(`AgentDock is listening on 127.0.0.1:${port}`));
-server.on('error', e => { console.error(errorText(e)); process.exit(1); });
+const { access } = readConfig();
+const servers = WAYS.filter(w => access[w]).map(way => {
+  const { port, url } = access[way]!;
+  const server = http.createServer(handle(way));
+  server.on('upgrade', upgrade(way));
+  server.on('error', e => { console.error(errorText(e)); process.exit(1); });
+  server.listen(port, '127.0.0.1', () => console.log(`${way}: ${url} (127.0.0.1:${port})`));
+  return server;
+});
+if (!servers.length) console.log('No way to connect is on yet. Run: npm run access');
 telegram.start();
-function stop() { telegram.stop(); chats.shutdown(); for (const ws of sockets.keys()) ws.terminate(); server.close(); setTimeout(() => { store.close(); process.exit(0); }, 1500); }
+function stop() { telegram.stop(); chats.shutdown(); for (const ws of sockets.keys()) ws.terminate(); for (const s of servers) s.close(); setTimeout(() => { store.close(); process.exit(0); }, 1500); }
 process.on('SIGTERM', stop); process.on('SIGINT', stop);
 process.on('unhandledRejection', e => console.error('Unhandled:', e));

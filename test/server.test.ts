@@ -6,11 +6,13 @@ import { test } from 'node:test';
 import type { ServerEvent } from '../shared/protocol.ts';
 process.env.AGENTDOCK_CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'aih-c-')); process.env.AGENTDOCK_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'aih-d-'));
 const { Alerts } = await import('../server/alerts.ts');
-const { Auth, hashPassword, identityOk, originOk } = await import('../server/auth.ts');
+const { Auth, hashPassword, identityOk, originOk, visitor } = await import('../server/auth.ts');
 const { Chats } = await import('../server/chats.ts');
 const { Store } = await import('../server/db.ts');
 const { Telegram, alertText, usageText } = await import('../server/telegram.ts');
-const { readConfig, updateConfig } = await import('../server/config.ts');
+const { alertUrl, readConfig, updateConfig } = await import('../server/config.ts');
+const { codeAt, matchCode, newSecret } = await import('../server/totp.ts');
+const { domainUrl } = await import('../scripts/access.ts');
 const { parseUsage } = await import('../server/adapters/agy.ts');
 const { policy } = await import('../server/adapters/codex.ts');
 const { ClaudeReader } = await import('../server/adapters/claude.ts');
@@ -48,23 +50,51 @@ test('telegram alerts name only the agent and event', () => {
   assert.equal(alertText('permission', { provider: 'codex' }), 'Codex needs your permission');
 });
 
-const config = { port: 1, publicUrl: 'https://pc.tail.ts.net', allowedUser: 'me@x.com', password: hashPassword('correct horse'), telegram: { token: '' } };
+const secret = newSecret();
+const config: any = { access: { tailscale: { port: 1, url: 'https://pc.tail.ts.net', user: 'me@x.com' }, domain: { port: 2, url: 'https://a.example.com' }, local: { port: 3, url: 'http://localhost:3' } }, password: hashPassword('correct horse'), totp: secret, telegram: { token: '' } };
 const req = (h: object) => ({ headers: h }) as any;
-test('only the owner identity and own origin are accepted', () => {
-  assert.ok(identityOk(req({ 'tailscale-user-login': 'Me@x.com' }), config));
-  for (const h of [{}, { 'tailscale-user-login': 'other@x.com' }]) assert.ok(!identityOk(req(h), config));
-  assert.ok(!identityOk(req({ 'tailscale-user-login': '' }), { ...config, allowedUser: '' }));
-  assert.ok(originOk(req({ host: 'pc.tail.ts.net', origin: 'https://pc.tail.ts.net' }), config, true));
-  assert.ok(!originOk(req({ host: 'pc.tail.ts.net', origin: 'https://evil.com' }), config, false));
-  assert.ok(!originOk(req({ host: 'evil.com' }), config, false));
-  assert.ok(!originOk(req({ host: 'pc.tail.ts.net' }), config, true));
+test('each way checks its own identity, address and origin', () => {
+  const owner = { 'tailscale-user-login': 'Me@x.com' };
+  assert.ok(identityOk(req(owner), 'tailscale', config));
+  for (const h of [{}, { 'tailscale-user-login': 'other@x.com' }]) assert.ok(!identityOk(req(h), 'tailscale', config));
+  assert.ok(!identityOk(req({ 'tailscale-user-login': '' }), 'tailscale', { ...config, access: {} }));
+  for (const w of ['domain', 'local'] as const) assert.ok(!identityOk(req(owner), w, { ...config, access: {} })); // turned off
+  const ok = (h: object, w: any, need = false) => originOk(req(h), w, config, need);
+  assert.ok(ok({ host: 'pc.tail.ts.net', origin: 'https://pc.tail.ts.net' }, 'tailscale', true)); assert.ok(ok({ host: 'a.example.com' }, 'domain')); assert.ok(ok({ host: '127.0.0.1:9' }, 'local'));
+  assert.ok(!ok({ host: 'pc.tail.ts.net' }, 'domain')); assert.ok(!ok({ host: 'localhost' }, 'domain')); assert.ok(!ok({ host: 'a.example.com' }, 'tailscale')); assert.ok(!ok({ host: 'evil.com' }, 'local'));
+  assert.ok(!ok({ host: 'a.example.com', origin: 'https://evil.com' }, 'domain')); assert.ok(!ok({ host: 'a.example.com' }, 'domain', true));
 });
-test('login, wrong password and lockout', () => {
-  const auth = new Auth(new Store(':memory:'));
-  const cookie = auth.login('correct horse', config)!; assert.match(cookie, /HttpOnly; SameSite=Strict.*Secure/);
-  const r = req({ cookie: cookie.split(';')[0] }); assert.ok(auth.loggedIn(r)); auth.logout(r); assert.ok(!auth.loggedIn(r));
-  for (let i = 0; i < 5; i++) assert.equal(auth.login('nope', config), null);
-  assert.ok(auth.locked());
+test('authenticator codes match the published test values', () => {
+  const rfc = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'; // RFC 6238, SHA-1
+  assert.equal(codeAt(rfc, 1), '287082'); assert.equal(codeAt(rfc, Math.floor(1111111109 / 30)), '081804'); assert.equal(codeAt(rfc, Math.floor(20000000000 / 30)), '353130');
+  assert.equal(matchCode(rfc, '287 082', 59_000), 1); assert.equal(matchCode(rfc, '287082', 200_000), null); assert.equal(matchCode(rfc, '', 59_000), null);
+});
+test('login: the domain needs an unused code, and a login stays on its own way', () => {
+  const auth = new Auth(new Store(':memory:')), as = (c: string) => req({ cookie: c.split(';')[0] }), code = () => codeAt(secret, Math.floor(Date.now() / 30_000));
+  const ts = auth.login('tailscale', 'direct', 'correct horse', '', config)!; assert.match(ts, /HttpOnly; SameSite=Strict.*Secure/);
+  assert.ok(auth.loggedIn(as(ts), 'tailscale')); assert.ok(!auth.loggedIn(as(ts), 'domain'));
+  assert.equal(auth.login('domain', '1.1.1.1', 'correct horse', '', config), null); assert.equal(auth.login('domain', '1.1.1.1', 'wrong', code(), config), null);
+  assert.equal(auth.login('domain', '1.1.1.1', 'correct horse', code(), { ...config, totp: undefined }), null);
+  const c = code(), d = auth.login('domain', '1.1.1.1', 'correct horse', c, config)!; assert.ok(auth.loggedIn(as(d), 'domain'));
+  assert.equal(auth.login('domain', '1.1.1.1', 'correct horse', c, config), null); // used
+  auth.logout(as(d)); assert.ok(!auth.loggedIn(as(d), 'domain'));
+});
+test('lockout: one visitor cannot lock out others, and made-up addresses do not help', () => {
+  const auth = new Auth(new Store(':memory:')), bad = (w: any, v: string) => auth.login(w, v, 'nope', '', config);
+  for (let i = 0; i < 5; i++) bad('domain', '6.6.6.6');
+  assert.ok(auth.locked('domain', '6.6.6.6')); assert.ok(!auth.locked('domain', '1.1.1.1')); assert.ok(!auth.locked('tailscale', 'direct'));
+  assert.equal(visitor(req({ 'x-forwarded-for': '9.9.9.9, 6.6.6.6' })), '6.6.6.6');
+  const many = new Auth(new Store(':memory:')); (many as any).failures = Array.from({ length: 60 }, (_, i) => ({ way: 'domain', visitor: `v${i}`, at: Date.now() }));
+  assert.ok(many.locked('domain', 'new')); assert.ok(!many.locked('tailscale', 'direct'));
+});
+test('settings: the first version is still read, and alert links follow the choice', () => {
+  const file = path.join(process.env.AGENTDOCK_CONFIG_DIR!, 'config.json');
+  fs.writeFileSync(file, JSON.stringify({ port: 4180, publicUrl: 'https://pc', allowedUser: 'me', password: { salt: 's', hash: 'h' }, telegram: { token: '', chatId: 3 } }));
+  const c = readConfig(); assert.deepEqual(c.access, { tailscale: { port: 4180, url: 'https://pc', user: 'me' } }); assert.equal(c.telegram.chatId, 3); assert.equal(alertUrl(c), 'https://pc');
+  updateConfig(x => { x.access.domain = { port: 1, url: 'https://d' }; x.alertLinks = 'domain'; }); assert.equal(alertUrl(readConfig()), 'https://d');
+  updateConfig(x => { delete x.access.domain; }); assert.equal(alertUrl(readConfig()), 'https://pc'); fs.rmSync(file);
+  assert.equal(domainUrl('a.example.com'), 'https://a.example.com'); assert.equal(domainUrl('https://a.com:8443/'), 'https://a.com:8443');
+  for (const u of ['http://a.com', 'https://a.com/x', 'https://u@a.com', '']) assert.equal(domainUrl(u), null);
 });
 
 test('usage, modes and environment', () => {
@@ -116,7 +146,7 @@ test('telegram: links only with the code, ignores strangers, answers /usage', as
   const http = await import('node:http'); const sent: any[] = []; let updates: any[] = [];
   const srv = http.createServer(async (q, s) => { let b = ''; for await (const c of q) b += c; const m = q.url!.split('/').pop(), body = JSON.parse(b); if (m === 'sendMessage') sent.push(body);
     const result = m === 'getMe' ? { username: 'mybot' } : m === 'getUpdates' ? updates.splice(0) : true; setTimeout(() => s.end(JSON.stringify({ ok: true, result })), 15); }).listen(0);
-  updateConfig(c => { c.telegram.token = 'T'; c.publicUrl = 'https://pc'; });
+  updateConfig(c => { c.telegram.token = 'T'; c.access = { local: { port: 1, url: 'https://pc' } }; });
   const t = new Telegram(async () => [{ provider: 'claude', windows: [{ label: 'Week', usedPercent: 50, resetsAt: null }] }], `http://127.0.0.1:${(srv.address() as any).port}`);
   t.start(); const wait = () => new Promise(r => setTimeout(r, 150)); await wait();
   const say = (id: number, text: string) => updates.push({ update_id: Date.now(), message: { text, chat: { id, type: 'private' } } });

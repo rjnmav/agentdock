@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { PROVIDER_NAMES, type Chat, type Usage } from '../shared/protocol.ts';
 import type { AlertKind } from './chats.ts';
-import { CONFIG_FILE, readConfig, updateConfig } from './config.ts';
+import { alertUrl, CONFIG_FILE, readConfig, updateConfig } from './config.ts';
 
 /** Only the agent's name and what happened: details stay on the page. */
 export function alertText(kind: AlertKind, chat: Pick<Chat, 'provider'>) {
@@ -107,7 +107,7 @@ export class Telegram {
   async alert(kind: AlertKind, chat: Chat) {
     const c = readConfig();
     if (!this.token || !c.telegram.chatId) return;
-    const text = alertText(kind, chat) + (c.publicUrl ? `\n${c.publicUrl}/#/chat/${encodeURIComponent(chat.id)}` : '');
+    const text = alertText(kind, chat) + (alertUrl(c) ? `\n${alertUrl(c)}/#/chat/${encodeURIComponent(chat.id)}` : '');
     for (let attempt = 0; attempt < 4; attempt++) {
       try { await this.call(this.token, 'sendMessage', { chat_id: c.telegram.chatId, text, link_preview_options: { is_disabled: true } }); return; }
       catch (e: any) { console.error(`Alert not sent: ${e.message}`); await new Promise(r => setTimeout(r, (e.retry ?? 3 * 2 ** attempt) * 1000)); }

@@ -6,7 +6,7 @@ export async function api<T = any>(path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch('/api/' + path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  } catch { throw new ApiError('Cannot reach the server. Check that Tailscale is connected.', 0); }
+  } catch { throw new ApiError('Cannot reach the server. Check your connection, and Tailscale if you use it.', 0); }
   const data = await res.json().catch(() => ({ error: `Server error ${res.status}` }));
   if (res.status === 401 && path !== 'login') window.dispatchEvent(new Event('signed-out'));
   if (!res.ok) throw new ApiError(data.error, res.status);

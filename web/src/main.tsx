@@ -43,7 +43,7 @@ function ChatList({ chats, errors, loading, current }: { chats: Chat[]; errors: 
 }
 
 function App() {
-  const [me, setMe] = useState<{ loggedIn: boolean; passwordSet: boolean } | null>(null), [error, setError] = useState('');
+  const [me, setMe] = useState<{ loggedIn: boolean; passwordSet: boolean; needsCode: boolean } | null>(null), [error, setError] = useState('');
   const [chats, setChats] = useState<Chat[]>([]), [errors, setErrors] = useState({}), [loading, setLoading] = useState(true), [providers, setProviders] = useState<ProviderInfo[] | null>(null);
   const route = useRoute();
   const check = useCallback(() => { setError(''); api('me').then(setMe, e => setError(message(e))); }, []);
@@ -62,7 +62,7 @@ function App() {
 
   if (error) return <main className="login"><p className="error" role="alert">{error}</p><button className="btn" onClick={check}>Try again</button></main>;
   if (!me) return null;
-  if (!me.loggedIn) return <Login passwordSet={me.passwordSet} onDone={check} />;
+  if (!me.loggedIn) return <Login passwordSet={me.passwordSet} needsCode={me.needsCode} onDone={check} />;
   const id = route.startsWith('/chat/') ? decodeURIComponent(route.slice(6)) : null;
   return (
     <div className={`app ${route === '/' ? 'at-list' : ''}`}>

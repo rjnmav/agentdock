@@ -52,15 +52,16 @@ export function SettingsPage() {
   );
 }
 
-export function Login({ passwordSet, onDone }: { passwordSet: boolean; onDone(): void }) {
-  const [password, setPassword] = useState(''), [show, setShow] = useState(false), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+export function Login({ passwordSet, needsCode, onDone }: { passwordSet: boolean; needsCode: boolean; onDone(): void }) {
+  const [password, setPassword] = useState(''), [code, setCode] = useState(''), [show, setShow] = useState(false), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   return (
     <main className="login"><img src="/icon.svg" alt="" width="56" height="56" /><h1>AgentDock</h1>
-      {passwordSet ? <form onSubmit={e => { e.preventDefault(); setBusy(true); setError(''); api('login', { password }).then(onDone, e => setError(message(e))).finally(() => setBusy(false)); }}>
+      {passwordSet ? <form onSubmit={e => { e.preventDefault(); setBusy(true); setError(''); api('login', { password, code }).then(onDone, e => setError(message(e))).finally(() => setBusy(false)); }}>
         <label className="field"><span>Password</span><input type={show ? 'text' : 'password'} autoComplete="current-password" autoFocus value={password} onChange={e => setPassword(e.target.value)} aria-describedby="login-error" /></label>
         <label className="check"><input type="checkbox" checked={show} onChange={e => setShow(e.target.checked)} />Show password</label>
+        {needsCode && <label className="field"><span>Code from your authenticator app</span><input inputMode="numeric" autoComplete="one-time-code" maxLength={7} value={code} onChange={e => setCode(e.target.value)} aria-describedby="login-error" /></label>}
         <p className="error" id="login-error" role="alert">{error}</p>
-        <button className="btn primary wide" disabled={!password || busy}>{busy ? 'Checking…' : 'Log in'}</button>
+        <button className="btn primary wide" disabled={!password || (needsCode && code.replace(/\s/g, '').length !== 6) || busy}>{busy ? 'Checking…' : 'Log in'}</button>
       </form> : <p>No password is set yet. On the computer, run <code>npm run setup</code> in the project folder, then reload this page.</p>}
     </main>
   );

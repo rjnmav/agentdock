@@ -17,14 +17,16 @@ It drives the official command-line tools with the subscriptions you are already
 - **Past sessions**: lists and continues chats started here, in a terminal, or in the Antigravity desktop app
 - **Usage limits** for all three, on the page and with `/usage` in Telegram
 - **Telegram alerts** for permission needed, finished and failed, sent only when no page is on screen
+- **Private by default**, over Tailscale, your own domain or an SSH tunnel
 - **Responsive** on phone, tablet and desktop, in light and dark
 
 ## How it works
 
 ```
-Phone or laptop ── Tailscale (HTTPS) ── AgentDock on 127.0.0.1 ─┬─ claude   (stream-json)
-                                              │                  ├─ codex    (app-server)
-                                              └── Telegram bot   └─ agy      (Agent Client Protocol)
+Phone or laptop ─┬─ Tailscale ───┐                  ┌─ claude   (stream-json)
+                 ├─ your domain ─┼─── AgentDock ────┼─ codex    (app-server)
+                 └─ SSH tunnel ──┘        │         └─ agy      (Agent Client Protocol)
+                                    Telegram bot
 ```
 
 Each agent has an adapter that translates its output into one common format, so the page treats them all the same. Chats stay in each tool's own history.
@@ -33,7 +35,7 @@ Each agent has an adapter that translates its output into one common format, so 
 
 - Linux with systemd
 - Node.js 22.18 or newer
-- [Tailscale](https://tailscale.com) on this computer and on the devices you will use
+- One way to connect: [Tailscale](https://tailscale.com) (recommended), your own domain, or SSH
 - `claude`, `codex` and `agy`, installed and signed in
 - A Telegram account, if you want alerts
 
@@ -46,15 +48,19 @@ Run these in a normal terminal, in the project folder:
 ```bash
 npm install
 npm run build
-npm run setup             # asks for a password; records your Tailscale account and address
+npm run setup             # asks for a password; turns on Tailscale if it is available
 npm run install-service   # starts it now and on every boot
 loginctl enable-linger    # lets it start before you log in
 tailscale serve --bg 4180 # makes it reachable from your own Tailscale devices
 ```
 
-If Serve is off for your Tailscale network, the last command prints a link to enable it. `npm run setup` prints the address to open.
+If Serve is off for your Tailscale network, the last command prints a link to enable it. `npm run access` shows the address to open.
 
 **Do not use `tailscale funnel`.** It would put a page that can run commands on your computer on the public internet.
+
+### Other ways to connect
+
+You can use your own domain (Cloudflare Tunnel, Caddy, nginx or a rented server) or an SSH tunnel, instead of Tailscale or alongside it. See [docs/access.md](docs/access.md). A domain login also needs a code from an authenticator app.
 
 ### Telegram alerts (optional)
 
@@ -71,9 +77,10 @@ If Serve is off for your Tailscale network, the last command prints a link to en
 
 Anyone who gets in can run agents on your files, so:
 
-- The server listens only on `127.0.0.1`. Tailscale is the only way in from other devices.
-- Every request must come from your Tailscale account, and you must also log in with a password.
-- Five wrong passwords lock logins for 15 minutes.
+- The server listens only on `127.0.0.1`. Nothing is reachable from outside until you set up a way in.
+- Each way in has its own port and rules: Tailscale needs your Tailscale account and password; a domain needs your password and an authenticator code.
+- Five failed logins lock that visitor out for 15 minutes.
+- A public domain is always riskier than Tailscale. Use it only if you need it.
 - Requests from other websites are refused, and images from the internet are blocked on the page.
 - The bot answers only the linked Telegram account. Alerts contain the agent's name, what happened and a link, never commands or file names.
 - The password (hashed) and bot token are stored outside this project, readable only by you.
@@ -85,6 +92,7 @@ Anyone who gets in can run agents on your files, so:
 | Check it is running | `systemctl --user status agentdock` |
 | Follow the log | `journalctl --user -u agentdock -f` |
 | Stop or start it | `systemctl --user stop agentdock`, `systemctl --user start agentdock` |
+| See or change ways to connect | `npm run access` |
 | Change the password | `npm run setup` (signs out every device) |
 | Apply code changes | `npm run build && systemctl --user restart agentdock` |
 
@@ -103,9 +111,9 @@ npm run typecheck
 | `server/adapters/` | One adapter per agent |
 | `server/chats.ts` | Sessions, approvals and the combined chat list |
 | `server/alerts.ts`, `server/telegram.ts` | When to alert, and the bot |
-| `server/auth.ts` | Identity, password and origin checks |
+| `server/auth.ts`, `server/totp.ts` | Identity, password, authenticator code and origin checks |
 | `web/src/` | The React page |
-| `scripts/` | Password setup and service installer |
+| `scripts/` | Password setup, ways to connect, and service installer |
 
 Data kept outside the project:
 
