@@ -1,5 +1,6 @@
 import type { Answers, Item, Permission, ToolItem } from '../../shared/protocol.ts';
 import { Rpc, clip, errorText, firstLine } from '../util.ts';
+import type { Picture } from '../uploads.ts';
 import type { Adapter, LiveSession, SessionOptions, Sink } from './types.ts';
 
 const MODES = [
@@ -24,7 +25,7 @@ const addLines = (d: string, sign: string) => d.replace(/\n$/, '').split('\n').m
 
 export function codexItem(i: any): Item | null {
   switch (i.type) {
-    case 'userMessage': return { id: i.id, kind: 'user', text: i.content.map((c: any) => c.type === 'text' ? c.text : `[${c.type}]`).join('\n') };
+    case 'userMessage': return { id: i.id, kind: 'user', text: i.content.filter((c: any) => c.type !== 'localImage').map((c: any) => c.type === 'text' ? c.text : `[${c.type}]`).join('\n') };
     case 'agentMessage': case 'plan': return i.text ? { id: i.id, kind: 'text', text: i.text } : null;
     case 'reasoning': { const text = (i.summary ?? []).join('\n\n'); return text ? { id: i.id, kind: 'thinking', text } : null; }
     case 'commandExecution': {
@@ -74,10 +75,10 @@ class CodexSession implements LiveSession {
     this.srv = srv; this.nativeId = nativeId; this.fallbackModel = fallbackModel; this.o = { ...o }; this.sink = sink;
     srv.sessions.set(nativeId, this);
   }
-  async prompt(text: string) {
+  async prompt(text: string, pictures: Picture[]) {
     const model = this.o.model ?? this.fallbackModel;
     const r = await this.srv.rpc.call('turn/start', {
-      threadId: this.nativeId, input: [{ type: 'text', text, text_elements: [] }], ...policy(this.o.mode), model, effort: this.o.effort,
+      threadId: this.nativeId, input: [{ type: 'text', text, text_elements: [] }, ...pictures.map(p => ({ type: 'localImage', path: p.path }))], ...policy(this.o.mode), model, effort: this.o.effort,
       collaborationMode: { mode: this.o.mode === 'plan' ? 'plan' : 'default', settings: { model, reasoning_effort: this.o.effort, developer_instructions: null } },
     });
     this.turnId = r.turn?.id ?? this.turnId;

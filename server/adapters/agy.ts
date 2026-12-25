@@ -1,8 +1,12 @@
 import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import os from 'node:os';
 import { promisify } from 'node:util';
 import type { Item, ToolItem } from '../../shared/protocol.ts';
 import { Rpc, cleanEnv, clip, errorText, firstLine, makeDiff } from '../util.ts';
+import { UPLOADS_DIR } from '../config.ts';
+import type { Picture } from '../uploads.ts';
 import { AppChats } from './agy-app.ts';
 import type { Adapter, LiveSession, NativeSession, SessionOptions, Sink } from './types.ts';
 
@@ -78,16 +82,19 @@ class AgySession implements LiveSession {
   }
   async start(o: SessionOptions) {
     await init(this.rpc);
-    if (o.nativeId) { await this.rpc.call('session/load', { sessionId: o.nativeId, cwd: o.cwd, mcpServers: [] }); this.nativeId = o.nativeId; }
-    else this.nativeId = (await this.rpc.call('session/new', { cwd: o.cwd, mcpServers: [] })).sessionId;
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true, mode: 0o700 });
+    const common = { cwd: o.cwd, mcpServers: [], additionalDirectories: [UPLOADS_DIR] };
+    if (o.nativeId) { await this.rpc.call('session/load', { sessionId: o.nativeId, ...common }); this.nativeId = o.nativeId; }
+    else this.nativeId = (await this.rpc.call('session/new', common)).sessionId;
     if (o.model) await this.rpc.call('session/set_model', { sessionId: this.nativeId, modelId: o.model });
     if (o.mode !== SKIP) await this.rpc.call('session/set_mode', { sessionId: this.nativeId, modeId: o.mode });
     this.live = true;
   }
-  prompt(text: string) {
+  async prompt(text: string, pictures: Picture[]) {
+    const images = await Promise.all(pictures.map(async p => ({ type: 'image', mimeType: p.type, data: await fsp.readFile(p.path, 'base64') })));
     this.reader.endText();
     const turn = ++this.turn;
-    this.rpc.call('session/prompt', { sessionId: this.nativeId, prompt: [{ type: 'text', text }] }, 0).then(
+    this.rpc.call('session/prompt', { sessionId: this.nativeId, prompt: [{ type: 'text', text }, ...images] }, 0).then(
       r => { if (turn === this.turn) this.sink.turnDone({ ok: r.stopReason === 'end_turn', stopped: r.stopReason === 'cancelled', error: r.stopReason === 'end_turn' ? undefined : `Stopped: ${r.stopReason}` }); },
       e => { if (turn === this.turn && !this.rpc.proc.exited) this.sink.turnDone({ ok: false, error: errorText(e) }); });
   }

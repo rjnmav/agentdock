@@ -5,6 +5,7 @@ import path from 'node:path';
 export const CONFIG_DIR = process.env.AGENTDOCK_CONFIG_DIR ?? path.join(os.homedir(), '.config/agentdock');
 export const DATA_DIR = process.env.AGENTDOCK_DATA_DIR ?? path.join(os.homedir(), '.local/share/agentdock');
 export const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
+export const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 export const GENERAL_DIR = path.join(DATA_DIR, 'general');
 
 /**
@@ -29,8 +30,11 @@ export interface Config {
   password?: { salt: string; hash: string };
   /** Authenticator secret, in base32. */
   totp?: string;
-  telegram: { token: string; chatId?: number };
+  telegram: { token: string; chatId?: number; notify?: Partial<NotifySettings> };
 }
+/** Which extra Telegram messages to send. Permission, finished and failed alerts are always on. */
+export interface NotifySettings { limits: boolean; reminders: boolean; computer: boolean; summary: boolean; summaryAt: string }
+export const notifySettings = (c: Config): NotifySettings => ({ limits: true, reminders: true, computer: true, summary: true, summaryAt: '21:00', ...c.telegram.notify });
 
 export function readConfig(): Config {
   let raw: any;

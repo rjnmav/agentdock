@@ -1,4 +1,5 @@
 import type { Answers, Chat, ChatKind, Item, Permission, ProviderId, ProviderInfo, Usage } from '../../shared/protocol.ts';
+import type { Picture } from '../uploads.ts';
 
 export interface SessionOptions { nativeId?: string; cwd: string; model: string | null; effort: string | null; mode: string }
 
@@ -17,7 +18,8 @@ export interface Sink {
 
 export interface LiveSession {
   nativeId: string;
-  prompt(text: string): Promise<void> | void;
+  /** `pictures` are also listed in the text, by path. */
+  prompt(text: string, pictures: Picture[]): Promise<void> | void;
   answer(permissionId: string, optionId: string, answers?: Answers): void;
   interrupt(): void;
   /** Returns false if the change needs the session to be restarted. */

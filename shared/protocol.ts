@@ -36,8 +36,28 @@ export interface Chat {
 export interface UsageWindow { label: string; usedPercent: number; resetsAt: number | null }
 export interface Usage { provider: ProviderId; plan?: string; windows: UsageWindow[]; error?: string }
 
+/** A message waiting for the agent to finish. */
+export interface Queued { id: number; text: string }
+export interface SavedPrompt { id: number; title: string; text: string }
+export interface SearchResult { chat: Chat; itemId: string; /** Matches sit between \u0001 and \u0002. */ snippet: string }
+export interface GitFile { path: string; state: 'untracked' | 'new' | 'changed' | 'deleted' | 'renamed' | 'conflict'; from?: string }
+export type GitStatus = { repo: false } | {
+  repo: true; root: string; branch: string | null; commits: boolean; files: GitFile[]; total: number;
+  push: { to: string; ahead: number; behind: number } | null;
+};
+
+/** Attached files travel as plain lines at the end of a message, so they survive in each agent's own history. */
+const FILES = '\n\nAttached files:\n';
+export const withFiles = (text: string, paths: string[]) => paths.length ? text + FILES + paths.map(p => `- ${p}`).join('\n') : text;
+export function splitFiles(message: string): { text: string; files: string[] } {
+  const at = message.lastIndexOf(FILES), lines = at < 0 ? [] : message.slice(at + FILES.length).trimEnd().split('\n');
+  return lines.length && lines.every(l => /^- \/.*\/uploads\/[0-9a-f]{16}\/[^/]+$/.test(l)) ? { text: message.slice(0, at), files: lines.map(l => l.slice(2)) } : { text: message, files: [] };
+}
+export const uploadId = (path: string) => path.split('/').slice(-2).join('/');
+
 export type ServerEvent =
-  | { type: 'snapshot'; chat: Chat; items: Item[]; permissions: Permission[] }
+  | { type: 'snapshot'; chat: Chat; items: Item[]; permissions: Permission[]; queue: Queued[] }
+  | { type: 'queue'; chatId: string; queue: Queued[] }
   | { type: 'chat'; chat: Chat }
   | { type: 'item'; chatId: string; item: Item }
   | { type: 'delta'; chatId: string; itemId: string; kind: 'text' | 'thinking'; text: string }

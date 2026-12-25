@@ -1,8 +1,10 @@
-import { ArrowLeft, ChatCircle, Folder, FolderOpen } from '@phosphor-icons/react';
+import { ArrowLeft, ChatCircle, Folder, FolderOpen, Plus } from '@phosphor-icons/react';
 import { useState } from 'react';
 import type { Chat, ChatKind, ProviderId, ProviderInfo } from '../../shared/protocol.ts';
+import { AddSheet } from './AddSheet.tsx';
 import { api, chatPath, go, message, shortPath } from './api.ts';
 import { Pickers, useFolderWarnings } from './ChatView.tsx';
+import { Attachments, pasted, useFiles } from './files.tsx';
 import { Confirm, FolderPicker } from './parts.tsx';
 
 export function NewChat({ providers, chats }: { providers: ProviderInfo[] | null; chats: Chat[] }) {
@@ -10,6 +12,7 @@ export function NewChat({ providers, chats }: { providers: ProviderInfo[] | null
   const [choice, setChoice] = useState<{ mode?: string; model: string | null; effort: string | null }>({ model: null, effort: null });
   const [kind, setKind] = useState<ChatKind>('project'), [cwd, setCwd] = useState<string | null>(null), [text, setText] = useState('');
   const [picking, setPicking] = useState(false), [confirmHome, setConfirmHome] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [adding, setAdding] = useState(false), files = useFiles('new');
   const provider = providers?.find(p => p.id === id);
   const warnings = useFolderWarnings(kind === 'project' ? cwd : null);
   const recent = [...new Set(chats.filter(c => c.kind === 'project').map(c => c.cwd))].filter(c => c !== cwd).slice(0, 4);
@@ -18,7 +21,8 @@ export function NewChat({ providers, chats }: { providers: ProviderInfo[] | null
     if (kind === 'project' && !cwd && !homeConfirmed) return setConfirmHome(true);
     setBusy(true); setError('');
     try {
-      const chat = await api<Chat>('chats', { provider: id, kind, cwd: cwd ?? undefined, homeConfirmed, ...choice, mode: choice.mode ?? provider?.defaultMode, text });
+      const chat = await api<Chat>('chats', { provider: id, kind, cwd: cwd ?? undefined, homeConfirmed, ...choice, mode: choice.mode ?? provider?.defaultMode, text, files: files.ids });
+      sessionStorage.removeItem('files:new');
       localStorage.setItem('provider', id); go(chatPath(chat.id), true);
     } catch (e: any) { setBusy(false); if (e.status === 409) setConfirmHome(true); else setError(message(e)); }
   }
@@ -42,10 +46,13 @@ export function NewChat({ providers, chats }: { providers: ProviderInfo[] | null
           {!!recent.length && <div className="chips" aria-label="Recent folders">{recent.map(r => <button type="button" key={r} className="chip" onClick={() => setCwd(r)}>{shortPath(r)}</button>)}</div>}
           {warnings.map(w => <p key={w} className="warning">{w}</p>)}
         </div>}
-        <label className="field"><span>Message</span><textarea rows={5} value={text} onChange={e => setText(e.target.value)} placeholder="What should the agent do?" /></label>
+        <label className="field"><span>Message</span><textarea rows={5} value={text} onChange={e => setText(e.target.value)} onPaste={pasted(files)} placeholder="What should the agent do?" /></label>
+        <Attachments files={files} />
+        <button type="button" className="btn" onClick={() => setAdding(true)}><Plus aria-hidden />Add a file or saved prompt</button>
         {error && <p className="error" role="alert">{error}</p>}
-        <button className="btn primary wide" disabled={!text.trim() || !provider || !!provider.error || busy}>{busy ? 'Starting…' : 'Start'}</button>
+        <button className="btn primary wide" disabled={(!text.trim() && !files.ids.length) || !!files.uploading || !provider || !!provider.error || busy}>{busy ? 'Starting…' : 'Start'}</button>
       </form></div>
+      {adding && <AddSheet files={files} draft={text} onPrompt={p => setText(t => t.trim() ? `${t}\n${p}` : p)} onClose={() => setAdding(false)} />}
       {picking && <FolderPicker start={cwd} onPick={setCwd} onClose={() => setPicking(false)} />}
       {confirmHome && <Confirm title="Open in your home folder?" action="Open in home folder" onYes={() => void start(true)} onClose={() => setConfirmHome(false)}>
         <p>No folder is chosen, so the agent will open in your home folder and can see everything in it.</p></Confirm>}

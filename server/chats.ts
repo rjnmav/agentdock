@@ -3,20 +3,26 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Answers, Chat, ChatKind, ChatStatus, Item, Permission, ProviderId, ServerEvent } from '../shared/protocol.ts';
-import { PROVIDER_NAMES } from '../shared/protocol.ts';
+import { PROVIDER_NAMES, splitFiles, type Queued } from '../shared/protocol.ts';
 import type { Adapter, LiveSession, NativeSession, Sink } from './adapters/types.ts';
 import { GENERAL_DIR } from './config.ts';
 import { chatId, type Store } from './db.ts';
+import { pictures } from './uploads.ts';
 import { errorText, firstLine } from './util.ts';
 
-export type AlertKind = 'permission' | 'finished' | 'failed';
-interface Live { chat: Chat; items: Map<string, Item>; permissions: Map<string, Permission>; session?: LiveSession; idle?: NodeJS.Timeout }
+export type AlertKind = 'permission' | 'reminder' | 'finished' | 'failed';
+interface Live { queue: Queued[]; /** When the present status began. */ since: number; chat: Chat; items: Map<string, Item>; permissions: Map<string, Permission>; session?: LiveSession; idle?: NodeJS.Timeout }
 export class UserError extends Error { status: number; constructor(message: string, status = 400) { super(message); this.status = status; } }
 
 const IDLE_CLOSE = 10 * 60_000;
 const LIST_TTL = 5_000;
+const MAX_QUEUE = 20;
+const busy = (l: Live) => l.chat.status === 'running' || l.chat.status === 'waiting';
 
 export class Chats {
+  /** How many agents were working when the server last went down. */
+  readonly interrupted: number;
+  private down = false;
   private live = new Map<string, Live>();
   private lists = new Map<ProviderId, { at: number; sessions: NativeSession[]; error?: string; loading?: Promise<void> }>();
   private adapters: Record<ProviderId, Adapter>;
@@ -25,7 +31,7 @@ export class Chats {
   private alert: (kind: AlertKind, chat: Chat, permissionId?: string) => void;
   constructor(adapters: Record<ProviderId, Adapter>, store: Store, emit: (e: ServerEvent) => void, alert: (kind: AlertKind, chat: Chat, permissionId?: string) => void) {
     this.adapters = adapters; this.store = store; this.emit = emit; this.alert = alert;
-    store.markInterrupted();
+    this.interrupted = store.markInterrupted();
   }
 
   // ---- listing
@@ -74,7 +80,7 @@ export class Chats {
     }
     const again = this.live.get(id); // another request may have loaded it meanwhile
     if (again) return again;
-    const live: Live = { chat, items: new Map(), permissions: new Map() };
+    const live: Live = { chat, items: new Map(), permissions: new Map(), queue: this.store.queue(id), since: Date.now() };
     this.live.set(id, live);
     return live;
   }
@@ -87,11 +93,19 @@ export class Chats {
       const items = await this.adapters[l.chat.provider].history(l.chat.nativeId, l.chat.cwd);
       if (!l.session && (items.length || !l.items.size)) l.items = new Map(items.map(i => [i.id, i]));
     }
-    return { type: 'snapshot', chat: { ...l.chat }, items: [...l.items.values()], permissions: [...l.permissions.values()] };
+    return { type: 'snapshot', chat: { ...l.chat }, items: [...l.items.values()], permissions: [...l.permissions.values()], queue: [...l.queue] };
   }
+  /** Messages only, for the search index; does not open the chat. */
+  history(c: Chat): Promise<Item[]> {
+    const l = this.live.get(c.id);
+    if (l?.session && l.items.size) return Promise.resolve([...l.items.values()]); // never read a chat twice at once
+    return this.adapters[c.provider].history(c.nativeId, c.cwd);
+  }
+  async folder(id: string) { const { chat } = await this.load(id); if (chat.kind === 'general') throw new UserError('A general chat has no project folder'); return chat.cwd; }
 
   // ---- state
   private update(l: Live, change: Partial<Chat>, touch = true) {
+    if (change.status && change.status !== l.chat.status) l.since = Date.now();
     Object.assign(l.chat, change, touch ? { updatedAt: Date.now() } : {});
     this.store.save(l.chat);
     this.emit({ type: 'chat', chat: { ...l.chat } });
@@ -104,6 +118,14 @@ export class Chats {
     l.idle.unref();
   }
   private closeSession(l: Live) { const s = l.session; l.session = undefined; clearTimeout(l.idle); s?.close(); }
+  private queueChanged(l: Live) { this.emit({ type: 'queue', chatId: l.chat.id, queue: [...l.queue] }); }
+  private takeQueued(l: Live, id?: number) {
+    const i = id === undefined ? 0 : l.queue.findIndex(q => q.id === id), [q] = i < 0 ? [] : l.queue.splice(i, 1);
+    if (q) { this.store.removeQueued(q.id); this.queueChanged(l); }
+    return q;
+  }
+  /** Counts the result for the daily summary and raises an alert. */
+  private ended(l: Live, kind: 'finished' | 'failed') { this.store.logEvent(l.chat.provider, kind); this.alert(kind, { ...l.chat }); }
   private dropPermissions(l: Live) { for (const id of l.permissions.keys()) this.emit({ type: 'permissionGone', chatId: l.chat.id, id }); l.permissions.clear(); }
 
   private sink(get: () => Live | undefined, session: () => LiveSession | undefined): Sink {
@@ -129,22 +151,25 @@ export class Chats {
       active: () => when(l => { if (l.chat.status !== 'running' && l.chat.status !== 'waiting') { clearTimeout(l.idle); this.update(l, { status: 'running' }); } }),
       turnDone: r => when(l => {
         this.dropPermissions(l);
+        // The next queued message follows a success. After a stop or a failure the queue waits for the user.
+        const next = r.ok && !r.stopped && l.session ? this.takeQueued(l) : undefined;
+        if (next) { this.store.logEvent(l.chat.provider, 'finished'); this.send(l, next.text); return; }
         if (r.stopped) this.notice(l, 'You stopped this.');
         else if (!r.ok) this.notice(l, r.error ?? 'The agent stopped with an error.');
         this.update(l, { status: r.ok || r.stopped ? 'idle' : 'failed' });
         this.armIdle(l);
-        if (!r.stopped) this.alert(r.ok ? 'finished' : 'failed', { ...l.chat });
+        if (!r.stopped) this.ended(l, r.ok ? 'finished' : 'failed');
       }),
       mode: mode => when(l => { if (mode !== l.chat.mode) this.update(l, { mode }, false); }),
       closed: reason => when(l => {
+        if (this.down) return; // stays marked as running, so the next start reports it as interrupted
         if (l.session && l.session !== session()) return; // an older process going away
         l.session = undefined;
-        const busy = l.chat.status === 'running' || l.chat.status === 'waiting';
-        if (!busy) return;
+        if (!busy(l)) return;
         this.dropPermissions(l);
         this.notice(l, `${PROVIDER_NAMES[l.chat.provider]} stopped unexpectedly. Send a message to continue.${reason ? `\n${reason}` : ''}`);
         this.update(l, { status: 'interrupted' });
-        this.alert('failed', { ...l.chat });
+        this.ended(l, 'failed');
       }),
     };
   }
@@ -154,9 +179,9 @@ export class Chats {
     this.update(l, { status: 'running' });
     clearTimeout(l.idle);
     const s = l.session!;
-    Promise.resolve().then(() => s.prompt(text)).catch(e => {
+    Promise.resolve().then(() => s.prompt(text, pictures(splitFiles(text).files))).catch(e => {
       if (l.session !== s || l.chat.status !== 'running') return;
-      this.notice(l, errorText(e)); this.update(l, { status: 'failed' }); this.alert('failed', { ...l.chat });
+      this.notice(l, errorText(e)); this.update(l, { status: 'failed' }); this.ended(l, 'failed');
     });
   }
 
@@ -177,8 +202,8 @@ export class Chats {
     const mode = o.mode ?? this.defaultMode(o.provider), model = o.model ?? null, effort = o.effort ?? null;
     let live: Live | undefined, session: LiveSession | undefined;
     session = await adapter.open({ cwd, mode, model, effort }, this.sink(() => live, () => session));
-    live = { items: new Map(), permissions: new Map(), session, chat: { id: chatId(o.provider, session.nativeId), provider: o.provider, nativeId: session.nativeId,
-      title: firstLine(o.text), cwd, kind: o.kind, status: 'running', mode, model, effort, updatedAt: Date.now() } };
+    live = { items: new Map(), permissions: new Map(), queue: [], since: Date.now(), session, chat: { id: chatId(o.provider, session.nativeId), provider: o.provider, nativeId: session.nativeId,
+      title: firstLine(splitFiles(o.text).text), cwd, kind: o.kind, status: 'running', mode, model, effort, updatedAt: Date.now() } };
     this.live.set(live.chat.id, live);
     this.send(live, o.text);
     return { ...live.chat };
@@ -188,7 +213,11 @@ export class Chats {
     if (!text?.trim()) throw new UserError('Write a message first');
     const l = await this.load(id);
     const before: ChatStatus = l.chat.status;
-    if (before === 'running' || before === 'waiting') throw new UserError('This agent is still working', 409);
+    if (busy(l)) {
+      if (l.queue.length >= MAX_QUEUE) throw new UserError(`Up to ${MAX_QUEUE} messages can wait`, 409);
+      l.queue.push(this.store.addQueued(id, text)); this.queueChanged(l);
+      return;
+    }
     if (!l.session) {
       l.chat.status = 'running'; // claims the chat while the session opens
       try {
@@ -200,6 +229,15 @@ export class Chats {
       } catch (e) { l.chat.status = before; throw e; }
     }
     this.send(l, text);
+  }
+
+  async unqueue(id: string, queued: number) { if (!this.takeQueued(await this.load(id), queued)) throw new UserError('That message has already been sent or removed', 409); }
+  /** Carries on with a queue that was held after a stop, a failure or a restart. */
+  async resumeQueue(id: string) {
+    const l = await this.load(id), q = l.queue[0];
+    if (!q || busy(l)) return;
+    await this.prompt(id, q.text);
+    this.takeQueued(l, q.id);
   }
 
   async answer(id: string, permissionId: string, optionId: string, answers?: Answers) {
@@ -228,6 +266,8 @@ export class Chats {
   sharing(cwd: string, except?: string) {
     return [...this.live.values()].filter(l => l.chat.id !== except && l.chat.cwd === cwd && (l.chat.status === 'running' || l.chat.status === 'waiting')).map(l => ({ id: l.chat.id, provider: l.chat.provider, title: l.chat.title }));
   }
+  /** Agents at work now, for Telegram's /status and /stop. */
+  active() { return [...this.live.values()].filter(busy).map(l => ({ id: l.chat.id, provider: l.chat.provider, waiting: l.chat.status === 'waiting', since: l.since })).sort((a, b) => a.since - b.since); }
   waiting() { return [...this.live.values()].flatMap(l => [...l.permissions.keys()].map(permissionId => ({ chat: { ...l.chat }, permissionId }))); }
-  shutdown() { for (const l of this.live.values()) l.session?.close(); for (const a of Object.values(this.adapters)) a.shutdown(); }
+  shutdown() { this.down = true; for (const l of this.live.values()) l.session?.close(); for (const a of Object.values(this.adapters)) a.shutdown(); }
 }

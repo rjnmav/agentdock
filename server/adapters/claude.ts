@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Answers, Item, Permission, ToolItem } from '../../shared/protocol.ts';
 import { JsonProcess, clip, errorText, firstLine, makeDiff, withTimeout } from '../util.ts';
+import { UPLOADS_DIR } from '../config.ts';
+import type { Picture } from '../uploads.ts';
 import type { Adapter, LiveSession, NativeSession, SessionOptions, Sink } from './types.ts';
 
 const PROJECTS = path.join(os.homedir(), '.claude/projects');
@@ -94,7 +96,7 @@ class ClaudeSession implements LiveSession {
     this.sink = sink; this.mode = o.mode;
     this.nativeId = o.nativeId ?? crypto.randomUUID();
     this.reader = new ClaudeReader(i => sink.item(i));
-    const args = [...STREAM, '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--permission-mode', o.mode,
+    const args = [...STREAM, '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--permission-mode', o.mode, '--add-dir', UPLOADS_DIR,
       ...(o.nativeId ? ['--resume', o.nativeId] : ['--session-id', this.nativeId]),
       ...(o.model ? ['--model', o.model] : []), ...(o.effort ? ['--effort', o.effort] : [])];
     this.proc = new JsonProcess('claude', args, o.cwd, m => this.message(m), reason => {
@@ -152,7 +154,11 @@ class ClaudeSession implements LiveSession {
     }
     this.sink.permission(p);
   }
-  prompt(text: string) { this.stopping = false; this.proc.send({ type: 'user', message: { role: 'user', content: text } }); }
+  async prompt(text: string, pictures: Picture[]) {
+    this.stopping = false;
+    const images = await Promise.all(pictures.map(async p => ({ type: 'image', source: { type: 'base64', media_type: p.type, data: await fsp.readFile(p.path, 'base64') } })));
+    this.proc.send({ type: 'user', message: { role: 'user', content: images.length ? [{ type: 'text', text }, ...images] : text } });
+  }
   answer(id: string, option: string, answers?: Answers) {
     const r = this.pending.get(id); if (!r) return;
     this.pending.delete(id);
@@ -255,6 +261,7 @@ export const claude: Adapter = {
   },
   async open(o, sink) {
     if (!fs.existsSync(o.cwd)) throw new Error(`The folder no longer exists: ${o.cwd}`);
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true, mode: 0o700 });
     const s = new ClaudeSession(o, sink);
     try { await s.ready(); } catch (e) { s.close(); throw e; }
     return s;

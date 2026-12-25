@@ -12,6 +12,15 @@ export async function api<T = any>(path: string, body?: unknown): Promise<T> {
   if (!res.ok) throw new ApiError(data.error, res.status);
   return data;
 }
+export async function upload(data: Blob, name: string): Promise<{ id: string; name: string }> {
+  let res: Response;
+  try { res = await fetch(`/api/uploads?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: data }); }
+  catch { throw new ApiError('the upload was cut off. Files can be up to 25 MB.', 0); }
+  const r = await res.json().catch(() => ({ error: res.status === 413 ? 'it is too large for your proxy' : `Server error ${res.status}` }));
+  if (res.status === 401) window.dispatchEvent(new Event('signed-out'));
+  if (!res.ok) throw new ApiError(r.error, res.status);
+  return r;
+}
 export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Live connection: reconnects by itself and tells the server whether this page is on screen. */

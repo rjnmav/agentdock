@@ -124,7 +124,6 @@ test('permission flow, crash and resume', async () => {
   const r = fakeRig();
   await assert.rejects(r.chats.create({ provider: 'claude', kind: 'project', text: 'x' }), /home folder/);
   const c = await r.chats.create({ provider: 'claude', kind: 'general', text: 'hello' });
-  await assert.rejects(r.chats.prompt(c.id, 'again'), /still working/);
   r.sink().permission({ id: 'p', title: 'T', options: [{ id: 'allow', label: 'A', tone: 'allow' }] });
   assert.equal((await r.chats.snapshot(c.id)).chat.status, 'waiting');
   await assert.rejects(r.chats.answer(c.id, 'p', 'bogus'), /Unknown/);
@@ -147,7 +146,8 @@ test('telegram: links only with the code, ignores strangers, answers /usage', as
   const srv = http.createServer(async (q, s) => { let b = ''; for await (const c of q) b += c; const m = q.url!.split('/').pop(), body = JSON.parse(b); if (m === 'sendMessage') sent.push(body);
     const result = m === 'getMe' ? { username: 'mybot' } : m === 'getUpdates' ? updates.splice(0) : true; setTimeout(() => s.end(JSON.stringify({ ok: true, result })), 15); }).listen(0);
   updateConfig(c => { c.telegram.token = 'T'; c.access = { local: { port: 1, url: 'https://pc' } }; });
-  const t = new Telegram(async () => [{ provider: 'claude', windows: [{ label: 'Week', usedPercent: 50, resetsAt: null }] }], `http://127.0.0.1:${(srv.address() as any).port}`);
+  let active: any[] = [], until = 0; const stopped: string[] = [];
+  const t = new Telegram({ usage: async () => [{ provider: 'claude', windows: [{ label: 'Week', usedPercent: 50, resetsAt: null }] }], active: () => active, stop: async id => { stopped.push(id); }, today: () => 'Claude: 2 finished', mutedUntil: () => until, mute: u => { until = u; } }, `http://127.0.0.1:${(srv.address() as any).port}`);
   t.start(); const wait = () => new Promise(r => setTimeout(r, 150)); await wait();
   const say = (id: number, text: string) => updates.push({ update_id: Date.now(), message: { text, chat: { id, type: 'private' } } });
   const code = t.pairingLink()!.split('start=')[1];
@@ -156,6 +156,16 @@ test('telegram: links only with the code, ignores strangers, answers /usage', as
   say(9, `/start ${code}`); await wait(); assert.equal(readConfig().telegram.chatId, 7);
   say(7, '/usage'); await wait(); assert.match(sent.at(-1).text, /🟢 <b>Claude<\/b>\n<code>Week █████░░░░░  50%<\/code>/); assert.equal(sent.at(-1).parse_mode, 'HTML');
   await t.alert('permission', { ...chat, title: 'SECRET', cwd: '/secret' }); assert.equal(sent.at(-1).text, 'Claude needs your permission\nhttps://pc/#/chat/claude%3A1');
+  const ask = async (text: string) => { say(7, text); await wait(); return sent.at(-1).text as string; };
+  assert.match(await ask('/status'), /No agent is working[\s\S]*Claude: 2 finished/); assert.match(await ask('/stop'), /No agent/);
+  const at = Date.now() - 12 * 60_000; active = [{ id: 'a', provider: 'claude', waiting: false, since: at }, { id: 'b', provider: 'codex', waiting: true, since: at }];
+  assert.match(await ask('/status@mybot'), /🔵 Claude is working \(12 min\)\n🟡 Codex needs your permission/);
+  assert.match(await ask('/stop 2'), /Which one/); assert.deepEqual(stopped, []); // a number means nothing until the list was shown
+  active = active.slice(1); assert.match(await ask('/stop 1'), /no longer working/); // it was Claude's number
+  assert.equal(await ask('/stop 2'), 'Stopping Codex.'); assert.deepEqual(stopped, ['b']);
+  assert.match(await ask('/mute soon'), /for how long/); assert.equal(until, 0); assert.match(await ask('/mute 2h'), /Muted until/); assert.ok(Math.abs(until - Date.now() - 7200_000) < 5000);
+  assert.match(await ask('/status'), /muted until/); await ask('/unmute'); assert.equal(until, 0);
+  const n = sent.length; say(9, '/stop all'); say(9, '/status'); await wait(); assert.equal(sent.length, n); assert.deepEqual(stopped, ['b']);
   t.stop(); srv.closeAllConnections(); srv.close();
 });
 test('Antigravity app chats: listed, previewed and cloned without touching the app', async () => {

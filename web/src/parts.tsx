@@ -3,8 +3,9 @@ import { memo, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Answers, ChatStatus, Diff, Item, Permission, ProviderId, ToolItem } from '../../shared/protocol.ts';
-import { PROVIDER_NAMES } from '../../shared/protocol.ts';
+import { PROVIDER_NAMES, splitFiles } from '../../shared/protocol.ts';
 import { api, message, shortPath } from './api.ts';
+import { SentFiles } from './files.tsx';
 
 export const ProviderTag = ({ id }: { id: ProviderId }) => <span className={`tag ${id}`}>{PROVIDER_NAMES[id]}</span>;
 
@@ -43,7 +44,7 @@ function Tool({ item }: { item: ToolItem }) {
 
 export const ItemView = memo(function ItemView({ item }: { item: Item }) {
   switch (item.kind) {
-    case 'user': return <div className="user"><p>{item.text}</p></div>;
+    case 'user': { const { text, files } = splitFiles(item.text); return <div className="user"><p>{text}</p>{!!files.length && <SentFiles paths={files} />}</div>; }
     case 'text': return <div className="prose"><Markdown remarkPlugins={[remarkGfm]} components={{ a: p => <a href={p.href} target="_blank" rel="noreferrer noopener">{p.children}</a>, table: p => <div className="table"><table>{p.children}</table></div> }}>{item.text}</Markdown></div>;
     case 'thinking': return <details className="thinking"><summary>Thinking<CaretRight className="caret" aria-hidden /></summary><p>{item.text}</p></details>;
     case 'notice': return <p className="notice">{item.text}</p>;

@@ -32,7 +32,8 @@ export function UsagePage() {
 }
 
 export function SettingsPage() {
-  const [tg, setTg] = useState<{ hasToken: boolean; username: string; linked: boolean; error: string } | null>(null), [link, setLink] = useState(''), [error, setError] = useState('');
+  const [tg, setTg] = useState<{ hasToken: boolean; username: string; linked: boolean; error: string; mutedUntil: number | null; notify: { limits: boolean; reminders: boolean; computer: boolean; summary: boolean; summaryAt: string } } | null>(null), [link, setLink] = useState(''), [error, setError] = useState('');
+  const save = (change: object) => { setError(''); setTg(t => t && { ...t, notify: { ...t.notify, ...change } }); api('telegram/notify', change).then(setTg, e => setError(message(e))); };
   useEffect(() => { const f = () => api('telegram').then(setTg, e => setError(message(e))); f(); const t = setInterval(f, 4000); return () => clearInterval(t); }, []);
   return (
     <Page title="Settings">
@@ -44,6 +45,12 @@ export function SettingsPage() {
         {tg?.username && <p>{tg.linked ? `Linked to @${tg.username}. Alerts are sent only when no page is on screen.` : `Bot found: @${tg.username}. Link it to your account to get alerts.`}</p>}
         {tg?.username && (link ? <p><a className="btn primary" href={link} target="_blank" rel="noreferrer">Open Telegram and press Start</a></p>
           : <p><button className="btn" onClick={() => api('telegram/link', {}).then(r => setLink(r.link), e => setError(message(e)))}>{tg.linked ? 'Link a different account' : 'Link my account'}</button></p>)}
+        {tg?.linked && <fieldset className="notify"><legend>Also send me</legend>
+          {tg.mutedUntil && <p className="warning">Alerts are muted until {new Date(tg.mutedUntil).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}. Send /unmute to the bot to turn them back on.</p>}
+          {([['limits', 'Usage limit warnings at 80%, and when they reset'], ['reminders', 'A reminder when a request has waited 30 minutes'], ['computer', 'AgentDock restarted, or the disk is nearly full'], ['summary', 'A daily summary']] as const).map(([k, label]) =>
+            <label key={k} className="check"><input type="checkbox" checked={tg.notify[k]} onChange={e => save({ [k]: e.target.checked })} />{label}</label>)}
+          {tg.notify.summary && <label className="field"><span>Send the summary at</span><input type="time" key={tg.notify.summaryAt} defaultValue={tg.notify.summaryAt} onBlur={e => { if (e.target.value && e.target.value !== tg.notify.summaryAt) save({ summaryAt: e.target.value }); }} /></label>}
+        </fieldset>}
         {link && <p className="muted">This link works once, for 10 minutes.</p>}
       </section>
       <section><h2>Password</h2><p>To change it, run <code>npm run setup</code> in the project folder. That signs out every device.</p></section>
