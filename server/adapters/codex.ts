@@ -1,5 +1,6 @@
 import type { Answers, Item, Permission, ToolItem } from '../../shared/protocol.ts';
-import { Rpc, clip, errorText, firstLine } from '../util.ts';
+import { Rpc, clip, errorText, firstLine, onPath } from '../util.ts';
+import { VERSION } from '../version.ts';
 import type { Picture } from '../uploads.ts';
 import type { Adapter, LiveSession, SessionOptions, Sink } from './types.ts';
 
@@ -54,7 +55,7 @@ class Server {
       notify: (method, params) => this.sessions.get(params?.threadId ?? params?.thread?.id)?.notify(method, params),
       exit: reason => { if (server === this) server = null; for (const s of [...this.sessions.values()]) s.lost(reason); this.sessions.clear(); },
     });
-    this.ready = this.rpc.call('initialize', { clientInfo: { name: 'agentdock', title: 'AgentDock', version: '0.1.0' }, capabilities: { experimentalApi: true } })
+    this.ready = this.rpc.call('initialize', { clientInfo: { name: 'agentdock', title: 'AgentDock', version: VERSION }, capabilities: { experimentalApi: true } })
       .then(() => this.rpc.notify('initialized', {}));
     this.ready.catch(() => {});
   }
@@ -144,6 +145,7 @@ class CodexSession implements LiveSession {
 
 export const codex: Adapter = {
   id: 'codex',
+  installed: () => onPath('codex'),
   async info() {
     const { data } = await (await connect()).rpc.call('model/list', {});
     return { id: 'codex', name: 'Codex', modes: MODES, defaultMode: 'ask', models: data.filter((m: any) => !m.hidden).map((m: any) => ({

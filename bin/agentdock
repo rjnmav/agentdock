@@ -1,0 +1,5 @@
+#!/bin/sh
+# Installed copy of AgentDock: runs with the Node.js that came in the download.
+self=$(readlink -f "$0")
+root=${self%/bin/agentdock}
+exec "$root/node" --disable-warning=ExperimentalWarning "$root/app/cli.mjs" "$@"

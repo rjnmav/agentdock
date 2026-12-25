@@ -3,6 +3,7 @@ node_modules/
 
 # Build output
 web/dist/
+/release/
 *.tsbuildinfo
 
 # Secrets and local data. The app keeps these outside the project

@@ -4,7 +4,8 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import { promisify } from 'node:util';
 import type { Item, ToolItem } from '../../shared/protocol.ts';
-import { Rpc, cleanEnv, clip, errorText, firstLine, makeDiff } from '../util.ts';
+import { Rpc, cleanEnv, clip, errorText, firstLine, onPath, makeDiff } from '../util.ts';
+import { VERSION } from '../version.ts';
 import { UPLOADS_DIR } from '../config.ts';
 import type { Picture } from '../uploads.ts';
 import { AppChats } from './agy-app.ts';
@@ -59,7 +60,7 @@ export class AcpReader {
   }
 }
 
-const init = (rpc: Rpc) => rpc.call('initialize', { protocolVersion: 1, clientInfo: { name: 'agentdock', version: '0.1.0' }, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
+const init = (rpc: Rpc) => rpc.call('initialize', { protocolVersion: 1, clientInfo: { name: 'agentdock', version: VERSION }, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
 
 class AgySession implements LiveSession {
   nativeId = '';
@@ -152,6 +153,7 @@ function listing() {
 
 export const agy: Adapter = {
   id: 'agy',
+  installed: () => onPath('agy'),
   async info() {
     const { stdout } = await run('agy', ['models'], { env: cleanEnv(), timeout: 30_000 });
     const models = stdout.split('\n').map(l => l.split('\t')).filter(p => p.length === 2).map(([id, label], i) => ({ id, label, efforts: [], isDefault: i === 0 }));

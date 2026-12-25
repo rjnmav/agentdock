@@ -31,6 +31,8 @@ export interface NativeSession { nativeId: string; title: string; cwd: string; u
 
 export interface Adapter {
   id: ProviderId;
+  /** False when its command-line tool is not on this computer. */
+  installed?(): boolean;
   info(): Promise<ProviderInfo>;
   usage(): Promise<Usage>;
   list(): Promise<NativeSession[]>;

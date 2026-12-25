@@ -1,6 +1,6 @@
 {
   "name": "agentdock",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -12,9 +12,10 @@
     "build": "vite build web --outDir dist --emptyOutDir",
     "typecheck": "tsc --noEmit",
     "test": "node --disable-warning=ExperimentalWarning --import tsx --test \"test/*.test.ts\"",
-    "setup": "node --disable-warning=ExperimentalWarning --import tsx scripts/setup.ts",
-    "access": "node --disable-warning=ExperimentalWarning --import tsx scripts/access.ts",
-    "install-service": "node --import tsx scripts/install-service.ts"
+    "setup": "node --disable-warning=ExperimentalWarning --import tsx scripts/cli.ts setup",
+    "access": "node --disable-warning=ExperimentalWarning --import tsx scripts/cli.ts access",
+    "install-service": "node --disable-warning=ExperimentalWarning --import tsx scripts/cli.ts install-service",
+    "release": "node --import tsx scripts/release.ts"
   },
   "dependencies": {
     "@phosphor-icons/react": "^2.1.10",
@@ -34,6 +35,7 @@
     "@types/react-dom": "^19.3.0",
     "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.4.0",
+    "esbuild": "^0.28.2",
     "playwright-core": "^1.66.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"

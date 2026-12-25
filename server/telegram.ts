@@ -20,6 +20,7 @@ export function resets(at: number, now: number) {
 }
 /** Telegram HTML: a coloured dot for the state, then one bar per limit. */
 export function usageText(all: Usage[], now = Date.now()) {
+  if (!all.length) return 'No agents are installed on this computer.';
   return '<b>Usage limits</b> (how much is used)\n\n' + all.map(u => {
     const top = Math.max(0, ...u.windows.map(w => w.usedPercent)), dot = !u.windows.length ? '⚪' : top >= 90 ? '🔴' : top >= 75 ? '🟡' : '🟢';
     const head = `${dot} <b>${PROVIDER_NAMES[u.provider]}</b>${u.plan ? ` · ${html(u.plan[0].toUpperCase() + u.plan.slice(1))}` : ''}`;
@@ -43,7 +44,7 @@ export interface TelegramDeps {
 }
 const COMMANDS = [
   { command: 'status', description: 'What each agent is doing' },
-  { command: 'usage', description: 'Usage limits for all three agents' },
+  { command: 'usage', description: 'Usage limits for your agents' },
   { command: 'stop', description: 'Stop a running agent' },
   { command: 'mute', description: 'Pause alerts, for example /mute 2h' },
   { command: 'unmute', description: 'Turn alerts back on' },

@@ -13,7 +13,7 @@ export function NewChat({ providers, chats }: { providers: ProviderInfo[] | null
   const [kind, setKind] = useState<ChatKind>('project'), [cwd, setCwd] = useState<string | null>(null), [text, setText] = useState('');
   const [picking, setPicking] = useState(false), [confirmHome, setConfirmHome] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [adding, setAdding] = useState(false), files = useFiles('new');
-  const provider = providers?.find(p => p.id === id);
+  const provider = providers?.find(p => p.id === id) ?? providers?.[0];
   const warnings = useFolderWarnings(kind === 'project' ? cwd : null);
   const recent = [...new Set(chats.filter(c => c.kind === 'project').map(c => c.cwd))].filter(c => c !== cwd).slice(0, 4);
 
@@ -21,9 +21,9 @@ export function NewChat({ providers, chats }: { providers: ProviderInfo[] | null
     if (kind === 'project' && !cwd && !homeConfirmed) return setConfirmHome(true);
     setBusy(true); setError('');
     try {
-      const chat = await api<Chat>('chats', { provider: id, kind, cwd: cwd ?? undefined, homeConfirmed, ...choice, mode: choice.mode ?? provider?.defaultMode, text, files: files.ids });
+      const chat = await api<Chat>('chats', { provider: provider!.id, kind, cwd: cwd ?? undefined, homeConfirmed, ...choice, mode: choice.mode ?? provider?.defaultMode, text, files: files.ids });
       sessionStorage.removeItem('files:new');
-      localStorage.setItem('provider', id); go(chatPath(chat.id), true);
+      localStorage.setItem('provider', provider!.id); go(chatPath(chat.id), true);
     } catch (e: any) { setBusy(false); if (e.status === 409) setConfirmHome(true); else setError(message(e)); }
   }
   return (
@@ -31,8 +31,9 @@ export function NewChat({ providers, chats }: { providers: ProviderInfo[] | null
       <header className="bar"><a className="icon-btn back" href="#/" aria-label="Back to chats"><ArrowLeft /></a><div className="bar-text"><h1>New chat</h1></div></header>
       <div className="scroll"><form className="form" onSubmit={e => { e.preventDefault(); void start(); }}>
         <fieldset><legend>Agent</legend><div className="segments">
-          {(providers ?? []).map(p => <label key={p.id}><input type="radio" name="provider" checked={p.id === id} onChange={() => { setId(p.id); setChoice({ model: null, effort: null }); }} /><span>{p.name}</span></label>)}
+          {(providers ?? []).map(p => <label key={p.id}><input type="radio" name="provider" checked={p.id === provider?.id} onChange={() => { setId(p.id); setChoice({ model: null, effort: null }); }} /><span>{p.name}</span></label>)}
           {!providers && <p className="muted">Loading agents…</p>}
+          {providers && !providers.length && <p className="error">No agents were found on the computer. Install and sign in to Claude Code, Codex or Antigravity there, then restart AgentDock.</p>}
         </div></fieldset>
         {provider?.error ? <p className="error" role="alert">{provider.name} is not available: {provider.error}</p>
           : provider && <div className="grid"><Pickers provider={provider} value={{ ...choice, mode: choice.mode ?? provider.defaultMode }} onChange={c => setChoice(s => ({ ...s, ...c }))} /></div>}

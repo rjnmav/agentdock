@@ -15,6 +15,7 @@ export function UsagePage() {
     <Page title="Usage limits" action={<button className="icon-btn" aria-label="Refresh" disabled={busy} onClick={load}><ArrowClockwise className={busy ? 'spin' : ''} /></button>}>
       {error && <p className="error" role="alert">{error}</p>}
       {!usage && !error && <p className="muted">Asking each agent…</p>}
+      {usage && !usage.length && <p className="muted">No agents were found on the computer.</p>}
       {usage?.map(u => (
         <section key={u.provider} className="usage">
           <h2>{PROVIDER_NAMES[u.provider]}{u.plan && <small>{u.plan} plan</small>}</h2>
@@ -53,7 +54,7 @@ export function SettingsPage() {
         </fieldset>}
         {link && <p className="muted">This link works once, for 10 minutes.</p>}
       </section>
-      <section><h2>Password</h2><p>To change it, run <code>npm run setup</code> in the project folder. That signs out every device.</p></section>
+      <section><h2>Password</h2><p>To change it, run <code>agentdock setup</code> on the computer (or <code>npm run setup</code> in a copy of the source). That signs out every device.</p></section>
       <section><button className="btn danger" onClick={() => api('logout', {}).finally(() => window.dispatchEvent(new Event('signed-out')))}>Log out on this device</button></section>
     </Page>
   );
@@ -69,7 +70,7 @@ export function Login({ passwordSet, needsCode, onDone }: { passwordSet: boolean
         {needsCode && <label className="field"><span>Code from your authenticator app</span><input inputMode="numeric" autoComplete="one-time-code" maxLength={7} value={code} onChange={e => setCode(e.target.value)} aria-describedby="login-error" /></label>}
         <p className="error" id="login-error" role="alert">{error}</p>
         <button className="btn primary wide" disabled={!password || (needsCode && code.replace(/\s/g, '').length !== 6) || busy}>{busy ? 'Checking…' : 'Log in'}</button>
-      </form> : <p>No password is set yet. On the computer, run <code>npm run setup</code> in the project folder, then reload this page.</p>}
+      </form> : <p>No password is set yet. On the computer, run <code>agentdock setup</code> (or <code>npm run setup</code> in a copy of the source), then reload this page.</p>}
     </main>
   );
 }

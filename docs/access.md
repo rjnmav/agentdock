@@ -8,15 +8,15 @@ AgentDock can run commands on your computer, so it never listens to the network 
 | Your own domain | Any browser, with nothing to install | 4181 | Password and authenticator code |
 | Local or SSH tunnel | This computer, or if you already use SSH | 4182 | Password |
 
-See what is on, and change it:
+See what is on, and change it. In a copy of the source, type `npm run access -- ` in place of `agentdock access`, and restart with `systemctl --user restart agentdock`.
 
 ```bash
-npm run access
-npm run access -- domain agents.example.com
-npm run access -- local on
-npm run access -- tailscale off
-npm run access -- alerts domain      # which address Telegram links open
-systemctl --user restart agentdock   # apply changes; interrupts agents that are working
+agentdock access
+agentdock access domain agents.example.com
+agentdock access local on
+agentdock access tailscale off
+agentdock access alerts domain      # which address Telegram links open
+agentdock restart                     # apply changes; interrupts agents that are working
 ```
 
 Never open these ports to the network, and never point a proxy or tunnel for your domain at port 4180 or 4182. Those ports have different login rules.
@@ -24,7 +24,7 @@ Never open these ports to the network, and never point a proxy or tunnel for you
 ## Tailscale
 
 ```bash
-npm run access -- tailscale on
+agentdock access tailscale on
 tailscale serve --bg 4180
 ```
 
@@ -37,8 +37,8 @@ Do not use `tailscale funnel`: it makes the page public.
 First run this. It shows a QR code for your authenticator app:
 
 ```bash
-npm run access -- domain agents.example.com
-systemctl --user restart agentdock
+agentdock access domain agents.example.com
+agentdock restart
 ```
 
 Then choose one of the options below. Each must serve HTTPS, pass the `Host` header on, and support WebSockets.
@@ -115,7 +115,7 @@ Anyone who controls that server could read the traffic.
 ## Local or SSH tunnel
 
 ```bash
-npm run access -- local on
+agentdock access local on
 ```
 
 On this computer, open `http://localhost:4182`. From another one, run this and open the same address there:
@@ -126,4 +126,4 @@ ssh -N -L 4182:127.0.0.1:4182 you@your-computer
 
 ## Lost your authenticator?
 
-On this computer, run `npm run access -- domain new-code`. It makes a new code and signs out every device.
+On this computer, run `agentdock access domain new-code`. It makes a new code and signs out every device.

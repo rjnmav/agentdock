@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { Answers, Item, Permission, ToolItem } from '../../shared/protocol.ts';
-import { JsonProcess, clip, errorText, firstLine, makeDiff, withTimeout } from '../util.ts';
+import { JsonProcess, clip, errorText, firstLine, onPath, makeDiff, withTimeout } from '../util.ts';
 import { UPLOADS_DIR } from '../config.ts';
 import type { Picture } from '../uploads.ts';
 import type { Adapter, LiveSession, NativeSession, SessionOptions, Sink } from './types.ts';
@@ -230,6 +230,7 @@ async function sessionFiles() {
 
 export const claude: Adapter = {
   id: 'claude',
+  installed: () => onPath('claude'),
   async info() {
     const { models } = await ask({ subtype: 'initialize' });
     return { id: 'claude', name: 'Claude', modes: MODES, defaultMode: 'manual', models: models.map((m: any) => ({

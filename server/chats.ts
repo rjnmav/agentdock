@@ -38,6 +38,7 @@ export class Chats {
   private async refresh(p: ProviderId) {
     const entry = this.lists.get(p) ?? { at: 0, sessions: [] as NativeSession[] };
     this.lists.set(p, entry);
+    if (this.adapters[p].installed?.() === false) { entry.sessions = []; entry.error = undefined; return entry; }
     if (Date.now() - entry.at < LIST_TTL) return entry;
     entry.loading ??= this.adapters[p].list().then(
       s => { entry.sessions = s; entry.error = undefined; }, e => { entry.error = errorText(e); },
@@ -189,6 +190,7 @@ export class Chats {
   async create(o: { provider: ProviderId; kind: ChatKind; cwd?: string; homeConfirmed?: boolean; model?: string | null; effort?: string | null; mode?: string; text: string }) {
     const adapter = this.adapters[o.provider];
     if (!adapter) throw new UserError('Unknown provider');
+    if (adapter.installed?.() === false) throw new UserError(`${PROVIDER_NAMES[o.provider]} is not installed on this computer`);
     if (!o.text?.trim()) throw new UserError('Write a message first');
     let cwd: string;
     if (o.kind === 'general') {

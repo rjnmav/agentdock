@@ -4,6 +4,7 @@ import QRCode from 'qrcode';
 import { alertUrl, DEFAULT_PORTS, readConfig, updateConfig, WAYS, type Way } from '../server/config.ts';
 import { Store } from '../server/db.ts';
 import { matchCode, newSecret, otpUri } from '../server/totp.ts';
+import { command, RELEASE } from '../server/version.ts';
 import { ask, fail } from './prompt.ts';
 
 export function tailscaleSelf() {
@@ -18,15 +19,16 @@ export function domainUrl(input: string) {
   return u.protocol === 'https:' && u.pathname === '/' && !u.search && !u.hash && !u.username ? u.origin : null;
 }
 
-const HELP = `
-  npm run access                                    show the ways to connect
-  npm run access -- tailscale on | off              your own Tailscale devices
-  npm run access -- domain agents.example.com | off your own domain, through a proxy or tunnel
-  npm run access -- domain new-code                 replace the authenticator code
-  npm run access -- local on | off                  this computer, or an SSH tunnel to it
-  npm run access -- alerts tailscale | domain | local   which address Telegram links open
-
-Guide: docs/access.md`;
+const row = (args: string, what: string) => `  ${command('access', args).padEnd(52)} ${what}`;
+const HELP = [
+  row('', 'show the ways to connect'),
+  row('tailscale on | off', 'your own Tailscale devices'),
+  row('domain agents.example.com | off', 'your own domain, through a proxy or tunnel'),
+  row('domain new-code', 'replace the authenticator code'),
+  row('local on | off', 'this computer, or an SSH tunnel to it'),
+  row('alerts tailscale | domain | local', 'which address Telegram links open'),
+  '\nGuide: https://github.com/rjnmav/agentdock/blob/main/docs/access.md',
+].join('\n');
 
 async function authenticator() {
   const secret = newSecret();
@@ -38,11 +40,11 @@ async function authenticator() {
 }
 function signOut() { const s = new Store(); s.removeAllLogins(); s.close(); }
 
-async function main() {
-  const [way, value] = process.argv.slice(2), before = readConfig();
+export async function access([way, value]: string[]) {
+  const before = readConfig();
   if (!way) {
     for (const w of WAYS) { const a = before.access[w]; console.log(`${w.padEnd(10)} ${a ? `on   ${a.url}  (port ${a.port} on this computer)` : 'off'}`); }
-    console.log(`\nTelegram links open: ${alertUrl(before) || 'nothing yet'}\n${HELP}`);
+    console.log(`\nTelegram links open: ${alertUrl(before) || 'nothing yet'}\n\n${HELP}`);
     return;
   }
   if (way === 'alerts') {
@@ -61,7 +63,7 @@ async function main() {
     updateConfig(c => { c.access.local = { port, url: `http://localhost:${port}` }; });
     console.log(`On at http://localhost:${port}`);
   } else if (w === 'domain' && value !== 'on') {
-    if (!before.password) fail('Set a password first: npm run setup');
+    if (!before.password) fail(`Set a password first: ${command('setup')}`);
     const renew = value === 'new-code', url = renew ? before.access.domain?.url : domainUrl(value);
     if (!url) fail(renew ? 'Turn the domain on first.' : 'Give an address such as agents.example.com. It must use HTTPS and have no path.');
     const totp = renew || !before.totp ? await authenticator() : before.totp;
@@ -69,6 +71,5 @@ async function main() {
     if (renew) signOut();
     console.log(`\nOn at ${url}\nPoint your proxy or tunnel at http://127.0.0.1:${port} (see docs/access.md).`);
   } else fail(HELP);
-  console.log('To apply it: systemctl --user restart agentdock (this interrupts agents that are working)');
+  console.log(`To apply it: ${RELEASE ? 'agentdock restart' : 'systemctl --user restart agentdock'} (this interrupts agents that are working)`);
 }
-if (process.argv[1]?.endsWith('access.ts')) await main();

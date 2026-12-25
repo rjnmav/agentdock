@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { createPatch } from 'diff';
@@ -12,13 +14,16 @@ export function cleanEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
+/** Is this program installed where the server can start it? */
+export const onPath = (cmd: string) => (process.env.PATH ?? '').split(':').some(d => { try { fs.accessSync(path.join(d, cmd), fs.constants.X_OK); return true; } catch { return false; } });
+
 export const clip = (s: string, n = 20_000) => (s.length > n ? s.slice(0, n) + `\n… ${s.length - n} more characters` : s);
 export const firstLine = (s: string, n = 90) => { const l = s.trim().split('\n')[0] ?? ''; return l.length > n ? l.slice(0, n - 1) + '…' : l; };
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : typeof e === 'string' ? e : JSON.stringify(e));
 
-export function makeDiff(path: string, before: string, after: string): Diff {
-  const patch = createPatch(path, before, after, '', '', { context: 3 });
-  return { path, patch: clip(patch.slice(patch.indexOf('@@')).replace(/\\ No newline at end of file\n?/g, ''), 60_000) };
+export function makeDiff(file: string, before: string, after: string): Diff {
+  const patch = createPatch(file, before, after, '', '', { context: 3 });
+  return { path: file, patch: clip(patch.slice(patch.indexOf('@@')).replace(/\\ No newline at end of file\n?/g, ''), 60_000) };
 }
 
 export function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {

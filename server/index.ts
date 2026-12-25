@@ -20,6 +20,7 @@ import { Search } from './search.ts';
 import { Telegram } from './telegram.ts';
 import { saveUpload, sendUpload, uploadPath } from './uploads.ts';
 import { errorText } from './util.ts';
+import { command } from './version.ts';
 import { countText, midnight, Watch } from './watch.ts';
 
 const DIST = path.join(import.meta.dirname, '../web/dist');
@@ -50,9 +51,11 @@ function cached<T>(ttl: number, load: () => Promise<T>, keep: (v: T) => boolean)
     return loading;
   };
 }
+/** People may have only one or two of the agents. */
+const here = () => PROVIDERS.filter(p => adapters[p].installed!());
 const infos = PROVIDERS.map(p => cached<ProviderInfo>(3600_000, () => adapters[p].info().catch(e => ({ id: p, name: PROVIDER_NAMES[p], models: [], modes: [], defaultMode: '', error: errorText(e) })), v => !v.error));
 const usages = PROVIDERS.map(p => cached<Usage>(30_000, () => adapters[p].usage().catch(e => ({ provider: p, windows: [], error: errorText(e) })), v => !v.error));
-function allUsage() { return Promise.all(usages.map(u => u())); }
+function allUsage() { return Promise.all(here().map(p => usages[PROVIDERS.indexOf(p)]())); }
 
 async function body(req: IncomingMessage): Promise<any> {
   let size = 0; const parts: Buffer[] = [];
@@ -81,7 +84,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, way: Way
   }
   if (!auth.loggedIn(req, way)) throw new UserError('Log in first', 401);
   if (route === 'POST /api/logout') { auth.logout(req); return { ok: true }; }
-  if (route === 'GET /api/providers') return Promise.all(infos.map(i => i()));
+  if (route === 'GET /api/providers') return Promise.all(here().map(p => infos[PROVIDERS.indexOf(p)]()));
   if (route === 'GET /api/usage') return allUsage();
   if (route === 'GET /api/chats') return chats.list();
   if (route === 'GET /api/folders') return browse(url.searchParams.get('path') ?? undefined);
@@ -211,7 +214,7 @@ const servers = WAYS.filter(w => access[w]).map(way => {
   server.listen(port, '127.0.0.1', () => console.log(`${way}: ${url} (127.0.0.1:${port})`));
   return server;
 });
-if (!servers.length) console.log('No way to connect is on yet. Run: npm run access');
+if (!servers.length) { console.log(`No way to connect is on yet. Run: ${command('access')}`); setInterval(() => {}, 2 ** 30); } // stay up, or systemd would keep restarting it
 telegram.start(); watch.start(chats.interrupted);
 setTimeout(() => void search.update().catch(e => console.error('Search:', errorText(e))), 20_000).unref();
 function stop() { telegram.stop(); watch.stop(); search.stop(); chats.shutdown(); for (const ws of sockets.keys()) ws.terminate(); for (const s of servers) s.close(); setTimeout(() => { store.close(); process.exit(0); }, 1500); }
