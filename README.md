@@ -161,3 +161,7 @@ Data kept outside the project:
 - In Ask mode, Codex asks before opening an attached file that is not a picture.
 - Attached files are kept until you delete them from `~/.local/share/agentdock/uploads`.
 - There is no voice, or switching provider within a chat.
+
+## License
+
+[MIT](LICENSE)
